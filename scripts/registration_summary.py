@@ -33,23 +33,49 @@ def to_int(v):
         return None
 
 
+def split_messages(row):
+    """One (type, MSIN, is_copy) per NAS message in a packet.
+
+    A UE repeats its Registration Request inside Security Mode Complete. That
+    copy is not a new registration, so it is marked and left out of the counts.
+    """
+    types = [to_int(v) for v in row["nas-5gs.mm.message_type"].split(";")]
+    msins = str(row.get("nas-5gs.mm.suci.msin") or "").split(";")
+    aligned = len(msins) == types.count(0x41)
+    out, n = [], 0
+    for i, t in enumerate(types):
+        msin = None
+        if t == 0x41:
+            msin = (msins[n] or None) if aligned else None
+            n += 1
+        out.append((t, msin, t == 0x41 and i > 0 and types[i - 1] == 0x5E))
+    return out
+
+
 def main(run_dir: Path) -> None:
-    df = pd.read_csv(run_dir / "nas_ngap.csv", dtype=str)
+    df = pd.read_csv(run_dir / "nas_ngap.csv", dtype=str, keep_default_na=False)
     meta_file = run_dir / "meta.json"
     if meta_file.exists():
         print("Run:", json.loads(meta_file.read_text()))
 
     # A packet can carry several NAS messages (';'-separated); one row per message.
-    nas = df.dropna(subset=["nas-5gs.mm.message_type"]).copy()
-    nas["msg"] = nas["nas-5gs.mm.message_type"].str.split(";")
-    nas = nas.explode("msg")
-    nas["msg_type"] = nas["msg"].map(to_int)
+    nas = pd.DataFrame(
+        [(float(row["frame.time_epoch"]), *message)
+         for row in df.to_dict("records") if row["nas-5gs.mm.message_type"]
+         for message in split_messages(row)],
+        columns=["t", "msg_type", "msin", "is_copy"])
+    if nas.empty:
+        print("\nNo NAS messages found.")
+        return
+    copies = int(nas["is_copy"].sum())
+    nas = nas[~nas["is_copy"]].copy()
     nas["msg_name"] = nas["msg_type"].map(lambda t: MM_TYPES.get(t, f"0x{t:02x}" if t is not None else "?"))
-    nas["t"] = nas["frame.time_epoch"].astype(float)
     t0 = nas["t"].min()
 
     print("\nNAS 5GMM messages:")
     print(nas["msg_name"].value_counts().to_string())
+    print(f"(not counted: {copies} copies of RegistrationRequest inside "
+          "SecurityModeComplete)")
 
     reg = nas[nas["msg_type"] == 0x41].copy()
     if reg.empty:
@@ -62,8 +88,8 @@ def main(run_dir: Path) -> None:
     print(f"\nRegistration Requests: {len(reg)} over {span} s  "
           f"(average {len(reg) / span:.2f}/s, peak {per_sec.max()} in one second)")
 
-    if "nas-5gs.mm.suci.msin" in reg:
-        reg["msin"] = reg["nas-5gs.mm.suci.msin"].fillna("(GUTI)")
+    if "nas-5gs.mm.suci.msin" in df:
+        reg["msin"] = reg["msin"].fillna("(GUTI or unknown)")
         per_ue = reg.groupby("msin")["t"].agg(["count", lambda s: s.sort_values().diff().mean()])
         per_ue.columns = ["registrations", "mean_interarrival_s"]
         print("\nPer UE (SUCI MSIN):")
