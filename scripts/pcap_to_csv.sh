@@ -48,4 +48,6 @@ tshark -r "${IN}" "${OPTS[@]}" -Y "http2.headers.method || http2.headers.status"
 
 echo "  nas_ngap.csv: $(($(wc -l <"${OUT_DIR}/nas_ngap.csv") - 1)) rows"
 echo "  sbi.csv:      $(($(wc -l <"${OUT_DIR}/sbi.csv") - 1)) rows"
-echo "Registration Requests (0x41): $(tshark -r "${IN}" "${OPTS[@]}" -Y 'nas-5gs.mm.message_type == 0x41' 2>/dev/null | wc -l)"
+# A UE repeats its request (0x41) inside Security Mode Complete (0x5e): skip that copy.
+REQUESTS=$(sed 's/0x5e;0x41/0x5e/g' "${OUT_DIR}/nas_ngap.csv" | { grep -o '0x41' || true; } | wc -l)
+echo "Registration Requests (0x41): ${REQUESTS}"

@@ -206,8 +206,10 @@ sudo tcpdump -i $BR -U -w ~/5g/test_run.pcap 'sctp or tcp port 7777'
 
 ```bash
 sudo chown $USER ~/5g/test_run.pcap
-tshark -r ~/5g/test_run.pcap -Y "nas-5gs.mm.message_type == 0x41" | wc -l    # Registration Requests
+tshark -r ~/5g/test_run.pcap -Y "nas-5gs.mm.message_type == 0x41 && ngap.procedureCode == 15" | wc -l
 ```
+
+This counts packets with a new Registration Request. The `procedureCode == 15` part (Initial UE Message) matters: a UE repeats its request inside Security Mode Complete, so counting every `0x41` counts each success twice. One packet can also carry requests from several UEs; for exact counts use step 9.3.
 
 ---
 
@@ -291,7 +293,7 @@ source ~/5g/analysis-venv/bin/activate
 python scripts/registration_summary.py ~/5g/runs/<run>
 ```
 
-It prints NAS message counts, Registration Requests per second (average and peak), and per-UE registration counts with mean inter-arrival time. Use it as a sanity check that each run did what its label says before you add it to a dataset.
+It prints NAS message counts, Registration Requests per second (average and peak), and per-UE registration counts with mean inter-arrival time. Use it as a sanity check that each run did what its label says before you add it to a dataset. The copy of each request inside Security Mode Complete is not counted.
 
 ### 9.4 AMF metrics
 
